@@ -1,0 +1,101 @@
+{
+  "name": "Enriched Lead Router (Clay/Apollo -> n8n -> GoHighLevel)",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "enriched-lead-webhook",
+        "httpMethod": "POST"
+      },
+      "name": "Enrichment Complete Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [200, 300],
+      "notes": "Fires when Clay/Apollo enrichment finishes for a batch of leads."
+    },
+    {
+      "parameters": {
+        "functionCode": "return items.map(item => {\n  const score = item.json.icp_score;\n  item.json.segment = score >= 80 ? 'Hot' : score >= 50 ? 'Warm' : 'Cold';\n  return item;\n});"
+      },
+      "name": "Score to Segment",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [420, 300]
+    },
+    {
+      "parameters": {
+        "dataType": "string",
+        "value1": "={{$json[\"segment\"]}}",
+        "rules": {
+          "rules": [
+            { "value2": "Hot", "output": 0 },
+            { "value2": "Warm", "output": 1 },
+            { "value2": "Cold", "output": 2 }
+          ]
+        }
+      },
+      "name": "Route by Segment",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 1,
+      "position": [640, 300]
+    },
+    {
+      "parameters": {
+        "resource": "contact",
+        "operation": "createOrUpdate",
+        "additionalFields": { "tags": "hot-lead,immediate-followup" }
+      },
+      "name": "GHL: Tag Hot + Create Call Task",
+      "type": "n8n-nodes-base.gohighlevel",
+      "typeVersion": 1,
+      "position": [860, 180],
+      "notes": "Hot leads (score 80+): tagged, assigned to a rep, same-day call task created."
+    },
+    {
+      "parameters": {
+        "resource": "contact",
+        "operation": "createOrUpdate",
+        "additionalFields": { "tags": "warm-lead,nurture-sequence" }
+      },
+      "name": "GHL: Tag Warm + Start Nurture Sequence",
+      "type": "n8n-nodes-base.gohighlevel",
+      "typeVersion": 1,
+      "position": [860, 300],
+      "notes": "Warm leads (score 50-79): tagged, enrolled in a 5-touch email nurture sequence over 3 weeks."
+    },
+    {
+      "parameters": {
+        "resource": "contact",
+        "operation": "createOrUpdate",
+        "additionalFields": { "tags": "cold-lead,quarterly-newsletter" }
+      },
+      "name": "GHL: Tag Cold + Quarterly List",
+      "type": "n8n-nodes-base.gohighlevel",
+      "typeVersion": 1,
+      "position": [860, 420],
+      "notes": "Cold leads (score <50): tagged, added to low-frequency newsletter list only."
+    },
+    {
+      "parameters": {
+        "channel": "#new-leads",
+        "text": "=New {{$json[\"segment\"]}} lead routed: {{$json[\"company_name\"]}} ({{$json[\"icp_score\"]}}/100) -- {{$json[\"decision_maker_name\"]}}, {{$json[\"decision_maker_title\"]}}"
+      },
+      "name": "Slack Notify Sales",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 1,
+      "position": [1080, 300]
+    }
+  ],
+  "connections": {
+    "Enrichment Complete Webhook": { "main": [[{ "node": "Score to Segment", "type": "main", "index": 0 }]] },
+    "Score to Segment": { "main": [[{ "node": "Route by Segment", "type": "main", "index": 0 }]] },
+    "Route by Segment": {
+      "main": [
+        [{ "node": "GHL: Tag Hot + Create Call Task", "type": "main", "index": 0 }],
+        [{ "node": "GHL: Tag Warm + Start Nurture Sequence", "type": "main", "index": 0 }],
+        [{ "node": "GHL: Tag Cold + Quarterly List", "type": "main", "index": 0 }]
+      ]
+    },
+    "GHL: Tag Hot + Create Call Task": { "main": [[{ "node": "Slack Notify Sales", "type": "main", "index": 0 }]] },
+    "GHL: Tag Warm + Start Nurture Sequence": { "main": [[{ "node": "Slack Notify Sales", "type": "main", "index": 0 }]] }
+  }
+}
